@@ -682,7 +682,8 @@ export interface PricerPerformanceResponse {
 export interface CreateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (payload: any) => Promise<void>;
+  // true = saved; false = failed (error already shown to the user).
+  onSubmit: (payload: any) => Promise<boolean>;
   categories: ProductCategory[];
   materials: Material[];
   editingReq: QuoteRequest | null;

@@ -1,5 +1,7 @@
 export const STORAGE_KEYS = {
   USER: 'vcb_qms_user',
+  // Unsent "create quote request" form, one per account (key suffix: user id). Text/select fields only.
+  QUOTE_REQUEST_DRAFT: 'vcb_qms_quote_request_draft',
 } as const;
 
 // Giá trị "Phạm vi" của danh sách yêu cầu (ownerFilter) ngoài 'ALL' / 'MY_REQ': đơn được hệ thống tự
@@ -28,6 +30,12 @@ export const UI_CONSTANTS = {
     MAX_VIDEO_SIZE_MB: 100,
     // Số khách hàng tối đa hiển thị trong dropdown chọn khách (danh sách mặc định lẫn kết quả tìm)
     CUSTOMER_DROPDOWN_LIMIT: 10,
+    // Photos are shrunk in the browser before upload (see utils/imageCompression.ts), the same
+    // settings as ChatVCB: longest edge, JPEG/WebP quality, and the size under which an image that
+    // already fits the edge is sent untouched.
+    IMAGE_MAX_EDGE: 2048,
+    IMAGE_QUALITY: 0.85,
+    IMAGE_KEEP_BELOW_BYTES: 300 * 1024,
   },
 
   QUOTE_TABLE: {
