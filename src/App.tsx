@@ -73,7 +73,7 @@ function AppShell({ currentUser, currentRole, handleLogout, onUserUpdate }: AppS
     startDateFilter, setStartDateFilter, endDateFilter, setEndDateFilter, currentPage, setCurrentPage,
     includeLocked, setIncludeLocked,
     pageSize, setPageSize, totalRecords, totalPages, counts,
-    loading, loadingMessage,
+    loading, loadingMessage, uploadProgress,
     listLoading, toastMessage, setToastMessage, isCreateOpen, setIsCreateOpen, editingReq,
     calculatorData, pricingReqId, setPricingReqId, rejectReqId, setRejectReqId,
     returnReqId, setReturnReqId, closeOptionReq, setCloseOptionReq, closedNoticeCode, setClosedNoticeCode, actionTick,
@@ -363,7 +363,7 @@ function AppShell({ currentUser, currentRole, handleLogout, onUserUpdate }: AppS
         )}
       </Suspense>
 
-      {loading && <LoadingOverlay message={loadingMessage} />}
+      {loading && <LoadingOverlay message={loadingMessage} progress={uploadProgress} />}
 
       {toastMessage && <Toast message={toastMessage} onClose={() => setToastMessage(null)} />}
 

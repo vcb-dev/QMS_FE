@@ -122,6 +122,9 @@ export function useQuoteRequests(
   // `listLoading`: dùng cho việc load/refresh danh sách khi chuyển tab, đổi bộ lọc (thanh tiến trình mỏng, không chặn UI)
   const [loading, setLoading] = useState<boolean>(false);
   const [loadingMessage, setLoadingMessage] = useState('Đang tải dữ liệu từ hệ thống VCB...');
+  // Percentage of new images/video sent while a request is being saved, shown under the loading
+  // message; null when nothing is being uploaded.
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   // Chỉ bật khi trang thực sự tải danh sách (listDataEnabled). Bật true vô điều kiện lúc login rồi
   // đáp ở trang không tải list (Tổng quan ADMIN, Thư viện, Cấu hình...) khiến loadData return sớm,
   // không chỗ nào tắt -> thanh NavProgressBar chạy mãi.
@@ -501,19 +504,26 @@ export function useQuoteRequests(
   // modal can keep its unsent draft on failure.
   const handleCreateOrUpdateSubmit = async (payload: any): Promise<boolean> => {
     const wasEditing = !!editingReq;
-    return runAction('Đang lưu yêu cầu...', 'Không thể lưu yêu cầu', async () => {
-      if (editingReq) {
-        let updated = await updateQuoteRequest(editingReq.id, payload);
-        if (editingReq.status === 'NEED_MORE_INFO') {
-          updated = await resubmitQuoteRequest(editingReq.id);
+    // Once the whole body is sent the bar goes away: the server is then storing the files and the
+    // request, which the loading message alone covers.
+    const onUploadProgress = (percent: number) => setUploadProgress(percent < 100 ? percent : null);
+    try {
+      return await runAction('Đang lưu yêu cầu...', 'Không thể lưu yêu cầu', async () => {
+        if (editingReq) {
+          let updated = await updateQuoteRequest(editingReq.id, payload, onUploadProgress);
+          if (editingReq.status === 'NEED_MORE_INFO') {
+            updated = await resubmitQuoteRequest(editingReq.id);
+          }
+          return updated;
         }
-        return updated;
-      }
-      return createQuoteRequest(payload);
-    }, {
-      onSuccess: () =>
-        setToastMessage(wasEditing ? 'Đã cập nhật yêu cầu báo giá.' : 'Đã tạo yêu cầu báo giá thành công.'),
-    });
+        return createQuoteRequest(payload, onUploadProgress);
+      }, {
+        onSuccess: () =>
+          setToastMessage(wasEditing ? 'Đã cập nhật yêu cầu báo giá.' : 'Đã tạo yêu cầu báo giá thành công.'),
+      });
+    } finally {
+      setUploadProgress(null);
+    }
   };
 
   const handleDeleteRequest = async (id: string) => {
@@ -761,6 +771,7 @@ export function useQuoteRequests(
     counts,
     loading,
     loadingMessage,
+    uploadProgress,
     listLoading,
     toastMessage,
     setToastMessage,

@@ -1,7 +1,8 @@
-import axios from 'axios';
+import axios, { type AxiosProgressEvent } from 'axios';
 import type { ChatMessage, FilterOptions, User, QuoteRequest, QuoteOptionDraft, QuoteOptionDraftMaterial, QuoteOptionDraftStone, DashboardChartsResponse, CustomerStatsResponse, CustomerMonthComparisonResponse, UserStatsResponse, StaffPerformanceResponse, MyPerformanceResponse, PricerPerformanceResponse, LibraryProductsResponse, StaffUser, Team, MarginTier, LarkWebhook, LarkActionInfo, LarkWebhookListResponse, LarkUpdater, LarkDmBridgeStatus, Supplier } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { TEAM_FILTER_ALL } from '../constants/team';
+import { prepareUploadImage } from '../utils/imageCompression';
 
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
@@ -484,13 +485,13 @@ function sanitizeQuoteRequestPayload(payload: any) {
   };
 }
 
-// Có ảnh mới (payload.files: File[]) thì gửi multipart thật (upload thẳng lên Cloudinary ở BE,
+// Có ảnh mới (payload.files: File[]) thì gửi multipart thật (BE upload lên R2,
 // không encode base64 qua JSON — base64 từng làm request tạo/sửa đơn chậm hẳn vì vừa tốn CPU
 // encode phía client vừa tăng size body). Mảng/object lồng nhau (materialIds/stoneIds/options/
 // imageUrls) phải JSON.stringify() trước khi append — multer trả field non-file dạng string thô,
 // BE tự JSON.parse lại (xem create-quote-request.dto.ts parseIfJsonString). Không có ảnh mới thì
 // giữ nguyên gửi JSON như trước, không đổi gì.
-function buildQuoteRequestBody(payload: any): any {
+async function buildQuoteRequestBody(payload: any): Promise<any> {
   const sanitized = sanitizeQuoteRequestPayload(payload);
   const files: File[] | undefined = payload?.files;
   const videoFile: File | undefined = payload?.videoFile;
@@ -498,8 +499,9 @@ function buildQuoteRequestBody(payload: any): any {
 
   const formData = new FormData();
   if (files) {
+    // Shrunk one at a time: decoding several full-size photos at once can run a phone out of memory.
     for (const file of files) {
-      formData.append('files', file);
+      formData.append('files', await prepareUploadImage(file));
     }
   }
   if (videoFile) {
@@ -518,20 +520,32 @@ function buildQuoteRequestBody(payload: any): any {
   return formData;
 }
 
-export async function createQuoteRequest(payload: any) {
-  const body = buildQuoteRequestBody(payload);
-  const config = body instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' }, ...NO_TIMEOUT } : undefined;
-  return apiCall(api.post('/quote-requests', body, config), 'Lỗi khi tạo yêu cầu báo giá');
+// Called with the whole-number percentage of the request body sent so far (images/video only).
+export type UploadProgressHandler = (percent: number) => void;
+
+function quoteRequestBodyConfig(body: unknown, onUploadProgress?: UploadProgressHandler) {
+  if (!(body instanceof FormData)) return undefined;
+  return {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    ...NO_TIMEOUT,
+    onUploadProgress: onUploadProgress && ((event: AxiosProgressEvent) => {
+      if (event.total) onUploadProgress(Math.round((event.loaded / event.total) * 100));
+    }),
+  };
+}
+
+export async function createQuoteRequest(payload: any, onUploadProgress?: UploadProgressHandler) {
+  const body = await buildQuoteRequestBody(payload);
+  return apiCall(api.post('/quote-requests', body, quoteRequestBodyConfig(body, onUploadProgress)), 'Lỗi khi tạo yêu cầu báo giá');
 }
 
 export async function deleteQuoteRequest(id: string) {
   return apiCall(api.delete(`/quote-requests/${id}`), 'Lỗi khi xóa yêu cầu báo giá');
 }
 
-export async function updateQuoteRequest(id: string, payload: any) {
-  const body = buildQuoteRequestBody(payload);
-  const config = body instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' }, ...NO_TIMEOUT } : undefined;
-  return apiCall(api.patch(`/quote-requests/${id}`, body, config), 'Lỗi khi cập nhật yêu cầu báo giá');
+export async function updateQuoteRequest(id: string, payload: any, onUploadProgress?: UploadProgressHandler) {
+  const body = await buildQuoteRequestBody(payload);
+  return apiCall(api.patch(`/quote-requests/${id}`, body, quoteRequestBodyConfig(body, onUploadProgress)), 'Lỗi khi cập nhật yêu cầu báo giá');
 }
 
 export async function changeQuoteStatus(id: string, payload: {
