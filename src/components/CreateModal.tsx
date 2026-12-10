@@ -11,6 +11,14 @@ import { X, Upload, PlusCircle, HelpCircle } from 'lucide-react';
 import { UI_CONSTANTS, CLOSE_RATE_OPTIONS } from '../constants';
 import { CustomerSelectorSection } from './CustomerSelectorSection';
 import {
+  clearQuoteRequestDraft,
+  emptyQuoteRequestDraft,
+  loadQuoteRequestDraft,
+  quoteRequestDraftKey,
+  saveQuoteRequestDraft,
+  type QuoteRequestDraft,
+} from '../utils/quoteRequestDraft';
+import {
   modalBackdropCls,
   modalCardCls,
   modalGrid2ColCls,
@@ -21,6 +29,8 @@ import {
   emptyStoneNoticeCls,
   checkboxSmallCls,
 } from '../styles/classNames';
+
+const DEFAULT_LEAD_TIME = '7-15 NGÀY (Tiêu chuẩn)';
 
 // Chip "✓ tên" cho chất liệu/đá đã chọn — dùng cho cả material và stone, khác nhau ở điều
 // kiện ẩn nút xóa (material dựa vào calculatorData.materials/materialType, stone dựa cả object).
@@ -50,7 +60,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   saleName,
   calculatorData,
 }) => {
-  const { currentRole } = useAuth();
+  const { currentRole, currentUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useModalA11y(onClose, isOpen);
 
@@ -89,7 +99,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   const [customerMeasurements, setCustomerMeasurements] = useState('');
   // Ghi chú thêm — Sale gõ tự do, có thể dán link ảnh/video để Order bấm xem ở trang chi tiết.
   const [note, setNote] = useState('');
-  const [leadTime, setLeadTime] = useState('7-15 NGÀY (Tiêu chuẩn)');
+  const [leadTime, setLeadTime] = useState(DEFAULT_LEAD_TIME);
   const [closeRateValue, setCloseRateValue] = useState<string>(CLOSE_RATE_OPTIONS[0].value);
   // Ảnh cũ đã có sẵn (lúc sửa yêu cầu) — URL Cloudinary thật, gửi lại nguyên văn (BE pass-through,
   // không upload lại). Ảnh mới chọn thêm — giữ nguyên File, gửi multipart thật lúc submit, KHÔNG
@@ -130,6 +140,59 @@ export const CreateModal: React.FC<CreateModalProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
 
+  // Unsent draft (see utils/quoteRequestDraft): only for a brand-new request typed by hand — not when
+  // editing, nor when prefilled from the price calculator (that data comes with options/price).
+  const draftKey = !editingReq && !calculatorData && currentUser ? quoteRequestDraftKey(currentUser.id) : null;
+  const [draftRestored, setDraftRestored] = useState(false);
+  // Becomes true in the same render as the restored values, so the very first (still blank) render
+  // never overwrites the stored draft — state-based on purpose so StrictMode's double effects agree.
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const draftLoadedRef = useRef(false);
+  // Customer restored from the draft stays selected until the user edits the customer search or
+  // mode (the search effect below would otherwise clear the selection on its first run).
+  const restoredCustomerRef = useRef<Customer | null>(null);
+  // Ward restored from the draft, applied once the restored province's wards have loaded
+  // (the wards effect resets the ward whenever the province changes).
+  const pendingWardRef = useRef<string | null>(null);
+
+  // Sets every field a draft carries. Category / lead time / close rate keep their value when the
+  // draft has none.
+  const applyDraftFields = (d: QuoteRequestDraft) => {
+    setIsNewCustomerMode(d.isNewCustomerMode);
+    setNewCustomerName(d.newCustomerName);
+    setNewCustomerPhone(d.newCustomerPhone);
+    setNewCustomerAddress(d.newCustomerAddress);
+    setNewCustomerProvince(d.newCustomerProvince);
+    setNewCustomerWard(d.newCustomerWard);
+    setSelectedDepartmentId(d.departmentId);
+    setProductName(d.productName);
+    setProductCode(d.productCode);
+    if (d.categoryId) setSelectedCategoryId(d.categoryId);
+    setNewCategoryName(d.newCategoryName);
+    setSelectedMaterialIds(d.materialIds);
+    setSelectedStoneTypes(d.stoneTypes);
+    setSelectedStoneIds(d.stoneIds);
+    setCustomerMeasurements(d.customerMeasurements);
+    setNote(d.note);
+    if (d.leadTime) setLeadTime(d.leadTime);
+    if (d.closeRateValue) setCloseRateValue(d.closeRateValue);
+  };
+
+  const handleDiscardDraft = () => {
+    if (draftKey) clearQuoteRequestDraft(draftKey);
+    restoredCustomerRef.current = null;
+    pendingWardRef.current = null;
+    setSelectedCustomerId('');
+    setCustomerSearch('');
+    applyDraftFields({
+      ...emptyQuoteRequestDraft(),
+      categoryId: categories[0]?.id ?? '',
+      leadTime: DEFAULT_LEAD_TIME,
+      closeRateValue: CLOSE_RATE_OPTIONS[0].value,
+    });
+    setDraftRestored(false);
+  };
+
   // Dropdown chọn nhiều chất liệu — mở 1 lần, tick nhiều ô checkbox, đóng khi bấm ra ngoài
   const [materialDropdownOpen, setMaterialDropdownOpen] = useState(false);
   const materialDropdownRef = useRef<HTMLDivElement>(null);
@@ -160,7 +223,8 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   // vào coi như không phản hồi gì dù state đã mở đúng.
   const [stoneDropdownOpen, setStoneDropdownOpen] = useState(false);
   const stoneDropdownRef = useRef<HTMLDivElement>(null);
-  const createdCustomerIdRef = useRef<string | null>(null);
+  // Customer already created by an earlier submit attempt (whole object so the draft can keep it).
+  const createdCustomerRef = useRef<Customer | null>(null);
   const stoneDropdownMenuRef = useRef<HTMLDivElement>(null);
   const stoneDropdownTriggerRef = useRef<HTMLButtonElement>(null);
   const [stoneDropdownPos, setStoneDropdownPos] = useState({ top: 0, left: 0, width: 0, maxHeight: 260, dropUp: false });
@@ -249,7 +313,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   };
 
   useEffect(() => {
-    if (!isOpen) createdCustomerIdRef.current = null;
+    if (!isOpen) createdCustomerRef.current = null;
     
     if (editingReq) {
       setIsNewCustomerMode(false);
@@ -271,6 +335,13 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       setCloseRateValue(matched?.value ?? CLOSE_RATE_OPTIONS[0].value);
       setUnderstandProcess(false);
     } else {
+      // Hand-typed new request, after the first run: this effect only re-runs because a list
+      // (stones, categories) finished loading. Keep what the user typed/restored instead of resetting
+      // the form; only fill the default category if it is still empty.
+      if (draftKey && draftLoadedRef.current) {
+        if (categories.length > 0) setSelectedCategoryId((prev) => prev || categories[0].id);
+        return;
+      }
       setIsNewCustomerMode(false);
       setNewCustomerName('');
       setNewCustomerPhone('');
@@ -362,8 +433,26 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       setNewVideoFile(null);
       setCloseRateValue(CLOSE_RATE_OPTIONS[0].value);
       setUnderstandProcess(false);
+
+      if (draftKey) {
+        // First run only (later runs return early above, StrictMode's second run included).
+        draftLoadedRef.current = true;
+        const draft = loadQuoteRequestDraft(draftKey);
+        if (draft) {
+          applyDraftFields(draft);
+          restoredCustomerRef.current = draft.customer;
+          if (draft.customer) {
+            setCustomerList([draft.customer]);
+            setSelectedCustomerId(draft.customer.id);
+          }
+          setCustomerSearch(draft.customerSearch);
+          pendingWardRef.current = draft.newCustomerWard || null;
+          setDraftRestored(true);
+        }
+        setDraftHydrated(true);
+      }
     }
-  }, [editingReq, categories, isOpen, calculatorData, materials, stoneOptionsAll]);
+  }, [editingReq, categories, isOpen, calculatorData, materials, stoneOptionsAll, draftKey]);
 
   // Sửa yêu cầu: nạp sẵn đá đang có — đá Sale chọn nằm ở các phương án nháp, lấy hợp đá của mọi phương
   // án. Bản lấy từ bảng danh sách không kèm `stones` của phương án nên tải bản chi tiết.
@@ -415,7 +504,8 @@ export const CreateModal: React.FC<CreateModalProps> = ({
         } else {
           setWards([]);
         }
-        setNewCustomerWard('');
+        setNewCustomerWard(pendingWardRef.current ?? '');
+        pendingWardRef.current = null;
       });
     } else {
       setWards([]);
@@ -431,22 +521,59 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   // hoặc để trống hẳn thì lúc submit sẽ tự tạo "Khách lẻ" theo tên đã gõ (xem handleSubmit).
   useEffect(() => {
     if (!isOpen || isNewCustomerMode) return;
-    setSelectedCustomerId('');
+    // Exception: a customer restored from the draft stays selected (and listed, so "Đã chọn" shows)
+    // until the user touches the customer search or mode — see restoredCustomerRef.
+    const restored = restoredCustomerRef.current;
+    if (!restored) setSelectedCustomerId('');
     setCustomerSearchLoading(true);
     const timer = setTimeout(() => {
       searchCustomers(customerSearch)
         .then((res) => {
-          setCustomerList(
-            Array.isArray(res)
-              ? res.slice(0, UI_CONSTANTS.CREATE_QUOTE_REQUEST.CUSTOMER_DROPDOWN_LIMIT)
-              : [],
-          );
+          const list = Array.isArray(res)
+            ? res.slice(0, UI_CONSTANTS.CREATE_QUOTE_REQUEST.CUSTOMER_DROPDOWN_LIMIT)
+            : [];
+          setCustomerList(restored && !list.some((c) => c.id === restored.id) ? [restored, ...list] : list);
         })
         .catch(() => { })
         .finally(() => setCustomerSearchLoading(false));
     }, 300);
     return () => clearTimeout(timer);
   }, [customerSearch, isOpen, isNewCustomerMode]);
+
+  // Save the draft on every change (small JSON, synchronous) so nothing typed is lost even if the
+  // tab is closed mid-upload. Cleared only after a successful submit or via "Xóa nháp".
+  useEffect(() => {
+    if (!draftKey || !draftHydrated) return;
+    saveQuoteRequestDraft(draftKey, {
+      customer:
+        createdCustomerRef.current ?? customerList.find((c) => c.id === selectedCustomerId) ?? null,
+      customerSearch,
+      isNewCustomerMode,
+      newCustomerName,
+      newCustomerPhone,
+      newCustomerAddress,
+      newCustomerProvince,
+      newCustomerWard,
+      departmentId: selectedDepartmentId,
+      productName,
+      productCode,
+      categoryId: selectedCategoryId,
+      newCategoryName,
+      materialIds: selectedMaterialIds,
+      stoneTypes: selectedStoneTypes,
+      stoneIds: selectedStoneIds,
+      customerMeasurements,
+      note,
+      leadTime,
+      closeRateValue,
+    });
+  }, [
+    draftKey, draftHydrated, customerList, selectedCustomerId, customerSearch, isNewCustomerMode,
+    newCustomerName, newCustomerPhone, newCustomerAddress, newCustomerProvince, newCustomerWard,
+    selectedDepartmentId, productName, productCode, selectedCategoryId, newCategoryName,
+    selectedMaterialIds, selectedStoneTypes, selectedStoneIds, customerMeasurements, note, leadTime,
+    closeRateValue,
+  ]);
 
   if (!isOpen) return null;
 
@@ -582,7 +709,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
     setSubmitting(true);
     try {
       // Dọn customer "Khách lẻ"/rác trùng cần chốt chặn DB phía BE — ngoài phạm vi FE.
-      let finalCustomerId = createdCustomerIdRef.current || selectedCustomerId;
+      let finalCustomerId = createdCustomerRef.current?.id || selectedCustomerId;
 
       if (isNewCustomerMode && !finalCustomerId) {
         const createdCust = await createCustomer({
@@ -595,7 +722,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
           address: newCustomerAddress.trim() || undefined,
         });
 
-        createdCustomerIdRef.current = createdCust.id;
+        createdCustomerRef.current = createdCust;
         finalCustomerId = createdCust.id;
         setSelectedCustomerId(createdCust.id);
         setCustomerList((prev) => [createdCust, ...prev]);
@@ -603,7 +730,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       } else if (!finalCustomerId && customerSearch.trim()) {
         // Có gõ tên nhưng không chọn khách có sẵn trong danh sách → coi như khách mới, tạo bản ghi.
         const createdCust = await createCustomer({ name: customerSearch.trim() });
-        createdCustomerIdRef.current = createdCust.id;
+        createdCustomerRef.current = createdCust;
         finalCustomerId = createdCust.id;
         setSelectedCustomerId(createdCust.id);
         setCustomerList((prev) => [createdCust, ...prev]);
@@ -611,7 +738,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       }
       const closeRatePct = CLOSE_RATE_OPTIONS.find((o) => o.value === closeRateValue)?.pct ?? null;
 
-      await onSubmit({
+      const saved = await onSubmit({
         customerId: finalCustomerId,
         departmentId: selectedDepartmentId,
         productName: productName.trim(),
@@ -632,6 +759,8 @@ export const CreateModal: React.FC<CreateModalProps> = ({
         options: calculatorData?.options && calculatorData.options.length > 0 ? calculatorData.options : undefined,
       });
 
+      // On failure the draft stays, so reopening "create request" brings the input back.
+      if (saved && draftKey) clearQuoteRequestDraft(draftKey);
       onClose();
     } catch (err: any) {
       alert(err.message || 'Có lỗi xảy ra khi gửi yêu cầu');
@@ -688,6 +817,18 @@ export const CreateModal: React.FC<CreateModalProps> = ({
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col overflow-hidden m-0">
           {/* Scrollable Form Body */}
           <div className="flex-1 overflow-y-auto bg-[#f8fafc] p-[20px]">
+            {draftRestored && (
+              <div className="mb-[16px] flex items-center justify-between gap-[12px] py-[10px] px-[14px] rounded-[10px] border border-[#fde68a] bg-[#fffbeb] text-[14.5px] text-[#92400e]">
+                <span>Đã khôi phục dữ liệu đang nhập dở từ lần trước. Ảnh và video cần chọn lại.</span>
+                <button
+                  type="button"
+                  onClick={handleDiscardDraft}
+                  className="shrink-0 py-[4px] px-[10px] rounded-[6px] border border-[#fcd34d] bg-surface text-[#92400e] text-[14px] font-bold cursor-pointer"
+                >
+                  Xóa nháp
+                </button>
+              </div>
+            )}
             {/* 2-Column Grid Layout matching screenshot */}
             <div className={modalGrid2ColCls}>
             
@@ -700,9 +841,15 @@ export const CreateModal: React.FC<CreateModalProps> = ({
               {/* Customer Section */}
               <CustomerSelectorSection
                 isNewCustomerMode={isNewCustomerMode}
-                setIsNewCustomerMode={setIsNewCustomerMode}
+                setIsNewCustomerMode={(v) => {
+                  restoredCustomerRef.current = null;
+                  setIsNewCustomerMode(v);
+                }}
                 customerSearch={customerSearch}
-                setCustomerSearch={setCustomerSearch}
+                setCustomerSearch={(v) => {
+                  restoredCustomerRef.current = null;
+                  setCustomerSearch(v);
+                }}
                 customerList={customerList}
                 customerSearchLoading={customerSearchLoading}
                 selectedCustomerId={selectedCustomerId}

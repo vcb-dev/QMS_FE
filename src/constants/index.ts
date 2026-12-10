@@ -1,5 +1,7 @@
 export const STORAGE_KEYS = {
   USER: 'vcb_qms_user',
+  // Unsent "create quote request" form, one per account (key suffix: user id). Text/select fields only.
+  QUOTE_REQUEST_DRAFT: 'vcb_qms_quote_request_draft',
 } as const;
 
 // Giá trị "Phạm vi" của danh sách yêu cầu (ownerFilter) ngoài 'ALL' / 'MY_REQ': đơn được hệ thống tự

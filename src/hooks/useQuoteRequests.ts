@@ -497,9 +497,11 @@ export function useQuoteRequests(
     }
   };
 
-  const handleCreateOrUpdateSubmit = async (payload: any) => {
+  // Resolves to whether the save succeeded (runAction already reports the error itself), so the
+  // modal can keep its unsent draft on failure.
+  const handleCreateOrUpdateSubmit = async (payload: any): Promise<boolean> => {
     const wasEditing = !!editingReq;
-    await runAction('Đang lưu yêu cầu...', 'Không thể lưu yêu cầu', async () => {
+    return runAction('Đang lưu yêu cầu...', 'Không thể lưu yêu cầu', async () => {
       if (editingReq) {
         let updated = await updateQuoteRequest(editingReq.id, payload);
         if (editingReq.status === 'NEED_MORE_INFO') {
